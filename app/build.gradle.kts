@@ -3,6 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Backend URL for uploads, e.g. https://loglife-backend-xxxx-uc.a.run.app
+// Set loglife.backendUrl in local.properties (not committed). Recording still
+// works without it; recordings wait on the phone until a build has the URL.
+val localProperties = java.util.Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val backendUrl: String = (localProperties.getProperty("loglife.backendUrl")
+    ?: providers.gradleProperty("loglife.backendUrl").orNull
+    ?: "").trim().trimEnd('/')
+
 android {
     namespace = "com.loglife.app"
     compileSdk = 34
@@ -15,6 +26,8 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
         
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -42,6 +55,7 @@ android {
     
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
     
     packaging {
@@ -81,10 +95,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
     
-    // NOTE: Removed for MVP - will add back in future versions
-    // - Whisper (voice transcription) - see DEVELOPMENT_NOTES.md
-    // - Room (offline queue) - future feature
-    // - WorkManager (background sync) - future feature
+    // Background upload of voice recordings, with retry when offline
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     
     // Testing
     testImplementation("junit:junit:4.13.2")

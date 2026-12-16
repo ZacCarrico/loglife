@@ -6,9 +6,8 @@ import com.loglife.app.data.PreferencesManager
 import com.loglife.app.data.ThemeMode
 
 /**
- * Simplified MVP version of LogLifeApp
- * Removed: WorkManager, Room database, Whisper, notifications
- * MVP only needs: Basic app initialization
+ * App entry point. WorkManager starts itself through androidx.startup,
+ * so uploads of voice recordings need no setup here.
  */
 class LogLifeApp : Application() {
 
@@ -18,9 +17,6 @@ class LogLifeApp : Application() {
 
         // Apply saved theme preference (defaults to dark mode)
         applyThemePreference()
-
-        // MVP: Minimal initialization
-        // Future: Database, WorkManager, Whisper, notifications
     }
 
     private fun applyThemePreference() {

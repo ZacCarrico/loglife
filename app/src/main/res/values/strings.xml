@@ -18,6 +18,19 @@
     <string name="status_no_doc">No document selected</string>
     <string name="status_accessibility_disabled">Accessibility service not enabled</string>
     
+    <!-- Voice entries -->
+    <string name="voice_entry_title">Voice entry</string>
+    <string name="btn_record">Record</string>
+    <string name="btn_stop_recording">Stop</string>
+    <string name="record_hint">Recordings keep going with the screen off. They\'re saved to your cloud storage.</string>
+    <string name="recording_saved">Saved a %1$s recording. Uploading…</string>
+    <string name="recording_too_short">That recording was too short to keep</string>
+    <string name="notification_recording_stop_hint">Tap Stop when you\'re done</string>
+    <string name="uploads_waiting">%1$d recording(s) waiting to upload</string>
+    <string name="uploads_waiting_error">%1$d recording(s) waiting to upload. Last problem: %2$s</string>
+    <string name="uploads_all_done">All recordings uploaded</string>
+    <string name="mic_permission_needed">LogLife needs the microphone to record voice entries</string>
+
     <!-- Setup Steps -->
     <string name="setup_title">Setup Required</string>
     <string name="setup_step1">1. Sign in with Google</string>

@@ -1,20 +1,32 @@
 package com.loglife.app.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.work.WorkManager
 import com.loglife.app.R
 import com.loglife.app.data.PreferencesManager
+import com.loglife.app.data.RecordingStore
 import com.loglife.app.databinding.ActivityMainBinding
+import com.loglife.app.service.RecordingService
 import com.loglife.app.util.GoogleAuthManager
 import com.loglife.app.util.GoogleDocsManager
 import com.loglife.app.util.NetworkUtils
+import com.loglife.app.work.UploadScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -29,6 +41,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefsManager: PreferencesManager
     private lateinit var authManager: GoogleAuthManager
     private lateinit var docsManager: GoogleDocsManager
+    private lateinit var recordingStore: RecordingStore
+
+    private val recordPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        // Notifications are optional: without them the Stop button only lives in the app.
+        if (results[Manifest.permission.RECORD_AUDIO] == true) {
+            RecordingService.start(this)
+        } else {
+            Toast.makeText(this, R.string.mic_permission_needed, Toast.LENGTH_LONG).show()
+        }
+    }
 
     private val signInLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -36,6 +60,7 @@ class MainActivity : AppCompatActivity() {
         val account = authManager.handleSignInResult(result.data)
         if (account != null) {
             prefsManager.googleAccountEmail = account.email
+            UploadScheduler.enqueueAllPending(this)
             updateUI()
             Toast.makeText(this, "Signed in as ${account.email}", Toast.LENGTH_SHORT).show()
         } else {
@@ -68,9 +93,19 @@ class MainActivity : AppCompatActivity() {
         prefsManager = PreferencesManager(this)
         authManager = GoogleAuthManager.getInstance(this)
         docsManager = GoogleDocsManager.getInstance(this)
+        recordingStore = RecordingStore.getInstance(this)
 
         setupUI()
         updateUI()
+        observeRecording()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        recordingStore.recoverInterrupted(RecordingService.activeRecordingId)
+        // Retries anything that failed earlier, e.g. while signed out.
+        UploadScheduler.enqueueAllPending(this)
+        refreshUploadStatus()
     }
 
     private fun setupUI() {
@@ -95,6 +130,15 @@ class MainActivity : AppCompatActivity() {
         // Log button
         binding.buttonLog.setOnClickListener {
             handleLogClick()
+        }
+
+        // Record / Stop button
+        binding.buttonRecord.setOnClickListener {
+            if (RecordingService.state.value is RecordingService.State.Recording) {
+                RecordingService.stop(this)
+            } else {
+                startRecordingWithPermission()
+            }
         }
 
         // Sign in button
@@ -135,6 +179,92 @@ class MainActivity : AppCompatActivity() {
         if (isSignedIn) {
             binding.textAccountInfo.text = "Signed in as ${prefsManager.googleAccountEmail}"
         }
+    }
+
+    private fun startRecordingWithPermission() {
+        val needed = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (needed.isEmpty()) {
+            RecordingService.start(this)
+        } else {
+            recordPermissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun observeRecording() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                RecordingService.state.collect { renderRecordingState(it) }
+            }
+        }
+        WorkManager.getInstance(this)
+            .getWorkInfosByTagLiveData(UploadScheduler.TAG)
+            .observe(this) { refreshUploadStatus() }
+    }
+
+    private fun renderRecordingState(state: RecordingService.State) {
+        val chronometer = binding.chronometerRecording
+        when (state) {
+            is RecordingService.State.Recording -> {
+                binding.buttonRecord.text = getString(R.string.btn_stop_recording)
+                binding.buttonRecord.contentDescription = getString(R.string.btn_stop_recording)
+                binding.buttonRecord.setIconResource(R.drawable.ic_stop)
+                chronometer.base = state.startedAtElapsedRealtime
+                chronometer.visibility = View.VISIBLE
+                chronometer.start()
+                binding.textRecordingStatus.text = getString(R.string.notification_recording_stop_hint)
+            }
+            else -> {
+                binding.buttonRecord.text = getString(R.string.btn_record)
+                binding.buttonRecord.contentDescription = getString(R.string.btn_record)
+                binding.buttonRecord.setIconResource(R.drawable.ic_mic)
+                chronometer.stop()
+                chronometer.visibility = View.GONE
+                when (state) {
+                    is RecordingService.State.Saved -> {
+                        Toast.makeText(
+                            this,
+                            getString(R.string.recording_saved, formatDuration(state.durationMs)),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        RecordingService.acknowledge()
+                    }
+                    is RecordingService.State.Failed -> {
+                        Toast.makeText(this, state.message, Toast.LENGTH_LONG).show()
+                        RecordingService.acknowledge()
+                    }
+                    else -> Unit
+                }
+                refreshUploadStatus()
+            }
+        }
+    }
+
+    private fun refreshUploadStatus() {
+        if (RecordingService.state.value is RecordingService.State.Recording) return
+        lifecycleScope.launch {
+            val all = withContext(Dispatchers.IO) { recordingStore.all() }
+            val pending = all.filter { it.status == RecordingStore.Status.PENDING_UPLOAD }
+            val lastError = pending.mapNotNull { it.lastError }.lastOrNull()
+            binding.textRecordingStatus.text = when {
+                all.none { it.status == RecordingStore.Status.UPLOADED } && pending.isEmpty() ->
+                    getString(R.string.record_hint)
+                pending.isEmpty() -> getString(R.string.uploads_all_done)
+                lastError != null -> getString(R.string.uploads_waiting_error, pending.size, lastError)
+                else -> getString(R.string.uploads_waiting, pending.size)
+            }
+        }
+    }
+
+    private fun formatDuration(ms: Long): String {
+        val totalSeconds = ms / 1000
+        return String.format(Locale.getDefault(), "%d:%02d", totalSeconds / 60, totalSeconds % 60)
     }
 
     private fun handleLogClick() {
