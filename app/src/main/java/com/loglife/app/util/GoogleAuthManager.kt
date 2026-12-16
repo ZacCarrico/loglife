@@ -26,7 +26,9 @@ class GoogleAuthManager(private val context: Context) {
     private val googleSignInOptions: GoogleSignInOptions by lazy {
         GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestEmail()
-            .requestServerAuthCode("401844581698-7cdsqunp7ebuiu8kbir5ko7jq63mraa0.apps.googleusercontent.com")
+            .requestServerAuthCode(WEB_CLIENT_ID)
+            // ID token for the LogLife backend, which checks it was issued for WEB_CLIENT_ID.
+            .requestIdToken(WEB_CLIENT_ID)
             .requestScopes(
                 Scope(DriveScopes.DRIVE_READONLY),
                 Scope(DocsScopes.DOCUMENTS)
@@ -47,6 +49,17 @@ class GoogleAuthManager(private val context: Context) {
     val currentAccount: GoogleSignInAccount?
         get() = GoogleSignIn.getLastSignedInAccount(context)
     
+    /**
+     * A Google ID token that is valid right now, for calling the backend.
+     * ID tokens last about an hour; silentSignIn refreshes an expired one
+     * without showing anything. Throws ApiException(SIGN_IN_REQUIRED) if the
+     * user has to sign in again.
+     */
+    suspend fun freshIdToken(): String = withContext(Dispatchers.IO) {
+        val account = googleSignInClient.silentSignIn().await()
+        account.idToken ?: throw IllegalStateException("Google returned no ID token")
+    }
+
     suspend fun signOut() {
         withContext(Dispatchers.IO) {
             googleSignInClient.signOut().await()
@@ -114,6 +127,9 @@ class GoogleAuthManager(private val context: Context) {
     
     companion object {
         const val RC_SIGN_IN = 9001
+
+        /** OAuth "Web application" client ID. The backend's ALLOWED_AUDIENCES must include it. */
+        const val WEB_CLIENT_ID = "401844581698-7cdsqunp7ebuiu8kbir5ko7jq63mraa0.apps.googleusercontent.com"
         
         @Volatile
         private var INSTANCE: GoogleAuthManager? = null

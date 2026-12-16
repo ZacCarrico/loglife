@@ -22,6 +22,22 @@ Perfect for:
 - **Secure Storage**: All credentials stored using Android's EncryptedSharedPreferences
 - **Privacy First**: Audio is processed locally and deleted after transcription
 
+## Voice entries (in progress)
+
+The app is moving from typed entries to voice entries that a language model
+cleans up before they go into the journal. Phase 1 is in place:
+
+- **Record** on the main screen records a voice entry. It keeps recording with
+  the screen off; stop it from the app or the notification.
+- Each recording is uploaded to a private Google Cloud Storage bucket and kept
+  there indefinitely. Recordings made offline wait on the phone and upload
+  when a connection is back.
+- A small backend (`backend/`, on Cloud Run) hands the app short-lived,
+  create-only upload URLs after checking its Google sign-in.
+
+Setup: [docs/gcp-setup.md](docs/gcp-setup.md). The Features list below
+describes an earlier on-device Whisper design that is no longer in the app.
+
 ## Setup Instructions
 
 ### 1. Google Cloud Console Setup
